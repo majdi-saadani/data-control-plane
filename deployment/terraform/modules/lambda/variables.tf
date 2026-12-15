@@ -43,8 +43,14 @@ variable "policy_json" {
   type        = string
 }
 
+variable "kinesis_trigger_enabled" {
+  description = "Create the Kinesis trigger. A separate flag because a count cannot depend on an ARN that is only known after apply."
+  type        = bool
+  default     = false
+}
+
 variable "kinesis_event_source_arn" {
-  description = "ARN of a Kinesis stream to consume from (null = no trigger)"
+  description = "ARN of the Kinesis stream to consume from (required when kinesis_trigger_enabled = true)"
   type        = string
   default     = null
 }

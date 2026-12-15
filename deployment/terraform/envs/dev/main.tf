@@ -3,6 +3,10 @@
 
 locals {
   src_dir = "${path.root}/../../../../src"
+
+  # Only "is a token set?" is made non-sensitive (a count cannot depend on a sensitive value),
+  # never the token itself.
+  databricks_token_set = nonsensitive(var.databricks_token != "")
 }
 
 # ---------------------------------------------------------------- hot path
@@ -31,6 +35,7 @@ module "energy_consumer" {
 
   function_name            = "energy-events-consumer-${var.env}"
   source_file              = "${local.src_dir}/lambda_consumer/handler.py"
+  kinesis_trigger_enabled  = true
   kinesis_event_source_arn = module.energy_stream.stream_arn
   batch_size               = 100
   policy_json              = data.aws_iam_policy_document.consumer.json
@@ -84,13 +89,24 @@ module "api_registry" {
   repository_name = "energy-control-plane-${var.env}"
 }
 
-# Databricks token kept out of the task definition: SecureString read by ECS at task start
-resource "aws_ssm_parameter" "databricks_token" {
-  count = var.databricks_token != "" ? 1 : 0
+# Databricks token kept out of the task definition: Secrets Manager secret injected by ECS at
+# task start as the DATABRICKS_TOKEN env var (~0.40 USD/month, prorated while the stack exists).
+resource "aws_secretsmanager_secret" "databricks_token" {
+  count = local.databricks_token_set ? 1 : 0
 
-  name  = "/energy/${var.env}/databricks_token"
-  type  = "SecureString"
-  value = var.databricks_token
+  name        = "energy/${var.env}/databricks-token"
+  description = "Databricks personal access token used by the control plane API"
+
+  # Delete immediately on destroy (default is a 7-30 day recovery window that would block
+  # re-creating a secret with the same name at the next apply).
+  recovery_window_in_days = 0
+}
+
+resource "aws_secretsmanager_secret_version" "databricks_token" {
+  count = local.databricks_token_set ? 1 : 0
+
+  secret_id     = aws_secretsmanager_secret.databricks_token[0].id
+  secret_string = var.databricks_token
 }
 
 module "api" {
@@ -119,7 +135,8 @@ module "api" {
     DATABRICKS_HOST       = var.databricks_host
   }
 
-  secrets = var.databricks_token != "" ? { DATABRICKS_TOKEN = aws_ssm_parameter.databricks_token[0].arn } : {}
+  # Referencing the version (its `arn` is the secret's ARN) makes ECS wait until the value exists
+  secrets = local.databricks_token_set ? { DATABRICKS_TOKEN = aws_secretsmanager_secret_version.databricks_token[0].arn } : {}
 }
 
 # ---------------------------------------------------------------- CI/CD

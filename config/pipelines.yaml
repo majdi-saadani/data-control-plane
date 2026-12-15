@@ -59,6 +59,16 @@ pipelines:
             job_name: energy_gold_kpis                 # TODO real gold job name
             timeout_minutes: 30
 
+  tester-control-plan:
+    description: "Smoke test of the control plane -> Databricks link: runs the single job 'tester-control-plan'."
+    steps:
+      - name: test
+        tasks:
+          - name: tester-control-plan
+            type: databricks_job
+            job_name: tester-control-plan               # must exist in the Databricks workspace with this exact name
+            timeout_minutes: 15
+
   generate-only:
     description: "Only trigger the event generator Lambda (smoke test of the hot path)."
     steps:

@@ -8,9 +8,11 @@ ENV POETRY_VERSION=2.4.1 \
 
 RUN pip install "poetry==${POETRY_VERSION}"
 
-WORKDIR /build
+# Build in /app, the same path as the runtime stage: the venv's scripts (uvicorn...) have an
+# absolute shebang (#!/app/.venv/bin/python) that must still exist once copied.
+WORKDIR /app
 COPY pyproject.toml poetry.lock ./
-# Runtime dependencies only (no pytest), into /build/.venv
+# Runtime dependencies only (no pytest), into /app/.venv
 RUN poetry install --only main --no-root
 
 # ---- runtime stage: slim image, non-root user ------------------------------
@@ -24,7 +26,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 RUN useradd --create-home --uid 1000 appuser
 WORKDIR /app
 
-COPY --from=builder /build/.venv ./.venv
+COPY --from=builder /app/.venv ./.venv
 COPY src/app ./src/app
 COPY config ./config
 

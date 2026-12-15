@@ -22,7 +22,7 @@ variable "databricks_host" {
 }
 
 variable "databricks_token" {
-  description = "Databricks personal access token, stored in SSM Parameter Store (SecureString). Set via TF_VAR_databricks_token."
+  description = "Databricks personal access token, stored in AWS Secrets Manager (energy/<env>/databricks-token). Set via TF_VAR_databricks_token, never in a file."
   type        = string
   default     = ""
   sensitive   = true

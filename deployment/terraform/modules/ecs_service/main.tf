@@ -54,7 +54,7 @@ data "aws_iam_policy_document" "execution_secrets" {
   count = length(var.secrets) > 0 ? 1 : 0
 
   statement {
-    actions   = ["ssm:GetParameters"]
+    actions   = ["secretsmanager:GetSecretValue"]
     resources = values(var.secrets)
   }
 }

@@ -76,7 +76,7 @@ variable "environment" {
 }
 
 variable "secrets" {
-  description = "Secret environment variables: name -> SSM parameter ARN"
+  description = "Secret environment variables: name -> Secrets Manager secret ARN"
   type        = map(string)
   default     = {}
 }

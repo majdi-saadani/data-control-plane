@@ -71,7 +71,7 @@ resource "aws_lambda_function" "this" {
 
 # Optional Kinesis trigger (consumer functions only)
 resource "aws_lambda_event_source_mapping" "kinesis" {
-  count = var.kinesis_event_source_arn == null ? 0 : 1
+  count = var.kinesis_trigger_enabled ? 1 : 0
 
   event_source_arn  = var.kinesis_event_source_arn
   function_name     = aws_lambda_function.this.arn

@@ -21,7 +21,7 @@ flowchart LR
             API["ECS Fargate Spot<br/>energy-control-plane-api-dev<br/>FastAPI :8000"]
         end
         ECR[(ECR<br/>energy-control-plane-dev)] -.-> API
-        SSM[SSM SecureString<br/>databricks_token] -.-> API
+        SM[Secrets Manager<br/>energy/dev/databricks-token] -.-> API
 
         API -->|PutItem / UpdateItem / Query| TRACK[(DynamoDB<br/>energy-pipeline-runs-dev<br/>run_id + sk)]
         API -->|lambda:Invoke| GEN[Lambda<br/>energy-event-generator-dev]
@@ -74,7 +74,7 @@ sequenceDiagram
   (Lambda) + idempotent writes (DynamoDB composite key); poison-pill protection
 - **Infrastructure as Code**: reusable Terraform modules, one-command teardown
 - **Security**: least-privilege IAM (per-resource ARNs), OIDC for CI (no AWS keys in GitHub),
-  Databricks token in SSM SecureString, API reachable from your IP only
+  Databricks token in AWS Secrets Manager, API reachable from your IP only
 - **Cost**: Fargate Spot 0.25 vCPU, no ALB, no NAT, on-demand DynamoDB, 7-day logs;
   `terraform destroy` removes everything including the VPC
 
@@ -153,11 +153,14 @@ pipelines:
 
 ## Deploy (dev)
 
+Step-by-step guide (French), from an empty account to a test from the browser and teardown:
+[docs/deployment.md](docs/deployment.md).
+
 ```bash
 # 1. Infrastructure (Kinesis, Lambdas, DynamoDB x2, VPC, ECR, ECS, deploy role)
 cd deployment/terraform/envs/dev
 cp terraform.tfvars.example terraform.tfvars      # allowed_cidrs = your IP, databricks_host
-export TF_VAR_databricks_token=dapi...             # stored in SSM SecureString
+export TF_VAR_databricks_token=dapi...             # stored in Secrets Manager (energy/dev/databricks-token)
 terraform init && terraform apply
 
 # 2. First image (afterwards the CI does it on every push to develop)
@@ -183,6 +186,7 @@ terraform destroy                               # remove everything (VPC include
 | Kinesis 1 provisioned shard | 14 € |
 | Fargate Spot 0.25 vCPU / 0.5 GB + public IPv4 | 6 € |
 | DynamoDB on-demand, Lambda, ECR, CloudWatch (7 days) | < 1 € at this volume |
+| Secrets Manager (1 secret, prorated) | 0.40 € |
 
 Around 20 € if left running all month; the intent is `terraform destroy` after each test session.
 
