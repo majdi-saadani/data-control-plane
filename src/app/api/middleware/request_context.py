@@ -24,6 +24,6 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
         duration_ms = (time.perf_counter() - start) * 1000
 
         response.headers[REQUEST_ID_HEADER] = request_id
-        logger.info("%s %s -> %d (%.1f ms) [%s]",
+        logger.info("Middleware Tracking: %s %s -> %d (%.1f ms) [%s]",
                     request.method, request.url.path, response.status_code, duration_ms, request_id)
         return response

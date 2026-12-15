@@ -17,6 +17,12 @@ class NotFoundError(AppError):
     status_code = 404
 
 
+class InvalidRequestError(AppError):
+    """The request is well-formed but cannot be served as asked (e.g. too many events requested)."""
+
+    status_code = 422
+
+
 class ConflictError(AppError):
     """The request conflicts with the current state (e.g. pipeline already running)."""
 

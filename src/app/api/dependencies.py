@@ -20,6 +20,7 @@ from app.repositories.tracking_repository import (
     TrackingRepository,
 )
 from app.services.databricks_runner import DatabricksRunnerService
+from app.services.domain_event_sender import DomainEventSenderService
 from app.services.event_sender import EventSenderService
 from app.services.pipeline_orchestrator import PipelineOrchestrator
 from app.services.pipeline_registry import PipelineRegistry
@@ -28,9 +29,16 @@ from app.services.task_executors import DatabricksJobExecutor, LambdaExecutor, T
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 
 
+def _kinesis_client(settings: Settings) -> KinesisClient:
+    return KinesisClient(stream_name=settings.kinesis_stream_name, region=settings.aws_region)
+
+
 def get_event_sender(settings: SettingsDep) -> EventSenderService:
-    kinesis = KinesisClient(stream_name=settings.kinesis_stream_name, region=settings.aws_region)
-    return EventSenderService(kinesis)
+    return EventSenderService(_kinesis_client(settings))
+
+
+def get_domain_event_sender(settings: SettingsDep) -> DomainEventSenderService:
+    return DomainEventSenderService(_kinesis_client(settings))
 
 
 def _databricks_client(settings: Settings) -> DatabricksClient:
@@ -83,6 +91,7 @@ def get_orchestrator(settings: SettingsDep) -> PipelineOrchestrator:
 
 
 EventSenderDep = Annotated[EventSenderService, Depends(get_event_sender)]
+DomainEventSenderDep = Annotated[DomainEventSenderService, Depends(get_domain_event_sender)]
 DatabricksRunnerDep = Annotated[DatabricksRunnerService, Depends(get_databricks_runner)]
 PipelineRegistryDep = Annotated[PipelineRegistry, Depends(get_pipeline_registry)]
 OrchestratorDep = Annotated[PipelineOrchestrator, Depends(get_orchestrator)]

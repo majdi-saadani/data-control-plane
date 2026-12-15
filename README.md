@@ -100,6 +100,7 @@ src/
       tracking_repository.py  # DynamoDB (+ in-memory) persistence of runs and tasks
     clients/                  # Kinesis, Lambda (boto3), Databricks Jobs API (httpx)
     domain/                   # Pipeline/Step/Task models, EnergyEvent, envelope, generator
+      events/                 # domain event generators: energy/ and mobility/ (models, reference data, generator)
     core/                     # config (env / .env), logging, exceptions
   lambda_consumer/handler.py          # Kinesis -> DynamoDB (packaged alone by Terraform)
   lambda_event_generator/handler.py   # generates events -> Kinesis (packaged alone by Terraform)
@@ -130,6 +131,8 @@ poetry run uvicorn app.main:app --app-dir src --reload   # http://localhost:8000
 | `GET /runs/{run_id}` | Run status with every task (external_ref, run_page_url, error) |
 | `GET /pipelines/{name}/runs` | Recent runs of a pipeline, newest first |
 | `POST /events/send` | Generate `count` events (duplicates + negatives injected) and publish them to Kinesis |
+| `POST /events/energy` · `POST /events/mobility` | Generate the linked events of `count` contracts (energy) or trips (mobility), with stable dimension ids, and publish them to Kinesis |
+| `GET /events/catalog` | Domains, event types, partition keys and the JSON schema of each payload |
 | `POST /databricks/jobs/{job_id}/run` · `GET /databricks/runs/{run_id}` | Trigger / inspect a single Databricks job |
 
 ### Declaring a pipeline

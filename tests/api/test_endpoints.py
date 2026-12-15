@@ -3,13 +3,20 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from app.api.dependencies import get_databricks_runner, get_event_sender, get_orchestrator, get_pipeline_registry
-from app.clients.kinesis_client import PublishResult
+from app.api.dependencies import (
+    get_databricks_runner,
+    get_domain_event_sender,
+    get_event_sender,
+    get_orchestrator,
+    get_pipeline_registry,
+)
+from app.clients.kinesis_client import PublishResult, default_partition_key
 from app.core.config import Settings, get_settings
 from app.domain.pipeline import RunStatus
 from app.main import app
 from app.repositories.tracking_repository import InMemoryTrackingRepository
 from app.schemas.databricks import RunJobResponse, RunStatusResponse
+from app.services.domain_event_sender import DomainEventSenderService
 from app.services.event_sender import EventSenderService
 from app.services.pipeline_orchestrator import PipelineOrchestrator
 from app.services.pipeline_registry import PipelineRegistry
@@ -21,8 +28,12 @@ class FakeKinesis:
 
     def __init__(self) -> None:
         self.published: list[dict] = []
+        self.partition_keys: list[str] = []
 
-    def publish(self, records: list[dict]) -> PublishResult:
+    def publish(self, records: list[dict], partition_key=None) -> PublishResult:
+        # Same default as KinesisClient (data.sensor_id): a missing key raises KeyError like in AWS
+        key = partition_key or default_partition_key
+        self.partition_keys.extend(key(record) for record in records)
         self.published.extend(records)
         return PublishResult(sent=len(records), failed=0)
 
@@ -56,6 +67,7 @@ def orchestrator() -> PipelineOrchestrator:
 @pytest.fixture
 def client(kinesis, orchestrator):
     app.dependency_overrides[get_event_sender] = lambda: EventSenderService(kinesis)
+    app.dependency_overrides[get_domain_event_sender] = lambda: DomainEventSenderService(kinesis)
     app.dependency_overrides[get_pipeline_registry] = lambda: PipelineRegistry.from_yaml("config/pipelines.yaml")
     app.dependency_overrides[get_orchestrator] = lambda: orchestrator
     yield TestClient(app)
@@ -102,6 +114,90 @@ def test_send_events_dry_run_does_not_publish(client, kinesis):
 
 def test_send_events_validates_count(client):
     assert client.post("/events/send", json={"count": 0}).status_code == 422
+
+
+def test_send_energy_events_publishes_every_type_with_its_partition_key(client, kinesis):
+    response = client.post("/events/energy", json={"count": 20, "seed": 1}, headers={"X-Request-ID": "call-energy"})
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["call_id"] == "call-energy"
+    assert body["domain"] == "energy"
+    assert body["generated_by_type"]["energy.contract.user"] == 20
+    assert body["generated_by_type"]["energy.usage.consumption"] == 7 * body["generated_by_type"]["energy.invoice.issued"]
+    assert body["generated"] == body["sent"] == len(kinesis.published) == sum(body["generated_by_type"].values())
+    assert {e["call_id"] for e in kinesis.published} == {"call-energy"}
+    assert all(e["type"].startswith("energy.") and e["emitted_at"].endswith("Z") for e in kinesis.published)
+    # Partition key = the field named by each model (contract_id, meter_id, customer_id...)
+    usage = next(i for i, e in enumerate(kinesis.published) if e["type"] == "energy.usage.consumption")
+    assert kinesis.partition_keys[usage] == kinesis.published[usage]["data"]["meter_id"]
+    contract = next(i for i, e in enumerate(kinesis.published) if e["type"] == "energy.contract.user")
+    assert kinesis.partition_keys[contract] == kinesis.published[contract]["data"]["contract_id"]
+
+
+def test_send_mobility_events_filtered_by_types(client, kinesis):
+    response = client.post(
+        "/events/mobility",
+        json={"count": 5, "seed": 3, "types": ["mobility.trip.scheduled", "mobility.train.position"]},
+        headers={"X-Request-ID": "call-mob"},
+    )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert set(body["generated_by_type"]) <= {"mobility.trip.scheduled", "mobility.train.position"}
+    assert body["generated_by_type"]["mobility.trip.scheduled"] == 5
+    assert {e["type"] for e in kinesis.published} <= {"mobility.trip.scheduled", "mobility.train.position"}
+    assert all(e["call_id"] == "call-mob" for e in kinesis.published)
+    # The published positions belong to the published trips (every function ran)
+    trips = {e["data"]["trip_id"] for e in kinesis.published if e["type"] == "mobility.trip.scheduled"}
+    positions = [e for e in kinesis.published if e["type"] == "mobility.train.position"]
+    assert all(p["data"]["trip_id"] in trips for p in positions)
+    assert kinesis.partition_keys == [e["data"]["train_id"] for e in kinesis.published]
+
+
+def test_domain_events_dry_run_does_not_publish(client, kinesis):
+    response = client.post("/events/energy", json={"count": 3, "dry_run": True})
+
+    assert response.status_code == 200
+    assert response.json()["generated"] > 0
+    assert response.json()["sent"] == 0
+    assert kinesis.published == []
+
+
+def test_domain_events_unknown_or_foreign_type_returns_404(client):
+    unknown = client.post("/events/energy", json={"types": ["energy.nope"]})
+    foreign = client.post("/events/energy", json={"types": ["mobility.trip.completed"]})
+
+    assert unknown.status_code == 404
+    assert foreign.status_code == 404
+    assert "energy.contract.user" in foreign.json()["detail"]
+
+
+@pytest.mark.parametrize("domain", ["energy", "mobility"])
+def test_domain_events_max_count_stays_under_5000_records(client, domain):
+    catalog = {d["domain"]: d for d in client.get("/events/catalog").json()}
+    max_count = catalog[domain]["max_count"]
+
+    at_max = client.post(f"/events/{domain}", json={"count": max_count, "dry_run": True})
+    above = client.post(f"/events/{domain}", json={"count": max_count + 1, "dry_run": True})
+
+    assert at_max.status_code == 200
+    assert at_max.json()["generated"] < 5000
+    assert above.status_code == 422
+    assert client.post(f"/events/{domain}", json={"count": 0}).status_code == 422
+
+
+def test_events_catalog(client):
+    response = client.get("/events/catalog")
+
+    assert response.status_code == 200
+    catalog = {d["domain"]: d for d in response.json()}
+    assert set(catalog) == {"energy", "mobility"}
+    assert catalog["energy"]["route"] == "/events/energy"
+    contract = next(t for t in catalog["energy"]["types"] if t["type"] == "energy.contract.user")
+    assert contract["partition_key"] == "contract_id"
+    assert {"contract_id", "customer_id", "meter_id", "location_id"} <= contract["json_schema"]["properties"].keys()
+    assert len(catalog["mobility"]["types"]) == 10
 
 
 def test_run_databricks_job(client):

@@ -4,6 +4,11 @@
 Per-sensor ordering guarantee end-to-end... trade-off vs random key (better
 load spread, no ordering)...
 
+Domain events (`/events/energy`, `/events/mobility`) have no `sensor_id`: each model declares the id
+of its main entity as `partition_key` (`contract_id`, `meter_id`, `train_id`, `passenger_id`...), so
+all events of one contract or one train stay ordered. The publisher must pass
+`partition_key=<generator class>.partition_key`, which reads that field from the envelope's `type`.
+
 ## 2. Kinesis PROVISIONED vs ON_DEMAND
 Known low throughput → 1 provisioned shard (~$14/mo) vs on-demand floor (~$32/mo)...
 

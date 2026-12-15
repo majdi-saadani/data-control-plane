@@ -202,6 +202,23 @@ GitHub → *Settings → Secrets and variables → Actions → Variables* → aj
 
 ---
 
+## 7. Après une modification
+
+| Je modifie… | Ce qu'il faut faire |
+|---|---|
+| Code Python (`src/app/`) ou `config/pipelines.yaml` | `poetry run pytest -q`, puis soit `./scripts/deploy_image.sh`, soit commit + `git push origin develop` (la CI teste, construit, pousse et redéploie) |
+| Terraform (`deployment/terraform/`) | `terraform fmt -recursive ../..`, `terraform plan` (relire les lignes destroy/replace), `terraform apply`. La CI ne fait jamais d'`apply`. |
+| Une Lambda (`src/lambda_*/handler.py`) | `terraform apply` suffit (Terraform re-zippe le fichier) |
+| Le token Databricks | `export TF_VAR_databricks_token=...`, `terraform apply`, puis `./scripts/deploy_image.sh` (ECS ne lit le secret qu'au démarrage d'une tâche) |
+
+> ⚠️ Sans `export TF_VAR_databricks_token=...` dans le terminal, un `terraform apply` considère
+> le token comme vide et **supprime le secret**. Vérifiez le `plan` avant de taper `yes`.
+
+Test local sans AWS :
+`TRACKING_BACKEND=memory poetry run uvicorn app.main:app --app-dir src --reload` → `http://localhost:8000/docs`
+
+---
+
 ## Récapitulatif express (sessions suivantes)
 
 ```bash
