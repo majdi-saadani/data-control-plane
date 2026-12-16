@@ -11,9 +11,9 @@ from fastapi.responses import JSONResponse
 
 from app.api.middleware.request_context import RequestContextMiddleware
 from app.api.router import api_router
-from app.core.config import get_settings
-from app.core.exceptions import AppError
-from app.core.logging import configure_logging
+from app.framework.config import get_settings
+from app.framework.exceptions import AppError
+from app.framework.logging import configure_logging
 
 logger = logging.getLogger(__name__)
 

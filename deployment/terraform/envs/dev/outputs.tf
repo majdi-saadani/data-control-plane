@@ -16,10 +16,6 @@ output "github_deploy_role_arn" {
   value       = module.github_deploy.role_arn
 }
 
-output "event_generator_function_name" {
-  value = module.event_generator.function_name
-}
-
 output "tracking_table_name" {
   value = module.pipeline_runs_table.table_name
 }

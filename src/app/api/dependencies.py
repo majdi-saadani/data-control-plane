@@ -9,36 +9,37 @@ from typing import Annotated
 
 from fastapi import Depends
 
-from app.clients.databricks_client import DatabricksClient
-from app.clients.kinesis_client import KinesisClient
-from app.clients.lambda_client import LambdaClient
-from app.core.config import Settings, get_settings
-from app.core.exceptions import ServiceNotConfiguredError
-from app.repositories.tracking_repository import (
-    DynamoDBTrackingRepository,
-    InMemoryTrackingRepository,
-    TrackingRepository,
+from app.framework.config import Settings, get_settings
+from app.framework.exceptions import ServiceNotConfiguredError
+from app.framework.gateways.aws.dynamodb_tracking_repository import DynamoDBTrackingRepository
+from app.framework.gateways.aws.kinesis_client import KinesisClient
+from app.framework.gateways.aws.lambda_client import LambdaClient
+from app.framework.gateways.databricks.jobs_client import DatabricksClient
+from app.services.databricks.service import DatabricksJobsService
+from app.services.events.publisher import EventPublisher
+from app.services.events.service import DomainEventsService
+from app.services.lambdas.service import LambdaService
+from app.services.orchestration.executors import (
+    DatabricksJobExecutor,
+    EventsExecutor,
+    LambdaExecutor,
+    TaskExecutor,
 )
-from app.services.databricks_runner import DatabricksRunnerService
-from app.services.domain_event_sender import DomainEventSenderService
-from app.services.event_sender import EventSenderService
-from app.services.pipeline_orchestrator import PipelineOrchestrator
-from app.services.pipeline_registry import PipelineRegistry
-from app.services.task_executors import DatabricksJobExecutor, LambdaExecutor, TaskExecutor
+from app.services.orchestration.orchestrator import PipelineOrchestrator
+from app.services.orchestration.registry import PipelineRegistry
+from app.services.orchestration.tracking import InMemoryTrackingRepository, TrackingRepository
 
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 
 
-def _kinesis_client(settings: Settings) -> KinesisClient:
-    return KinesisClient(stream_name=settings.kinesis_stream_name, region=settings.aws_region)
+def get_event_publisher(settings: SettingsDep) -> EventPublisher:
+    """Generic publisher: sends whatever events it is given to the Kinesis stream."""
+    return EventPublisher(KinesisClient(stream_name=settings.kinesis_stream_name, region=settings.aws_region))
 
 
-def get_event_sender(settings: SettingsDep) -> EventSenderService:
-    return EventSenderService(_kinesis_client(settings))
-
-
-def get_domain_event_sender(settings: SettingsDep) -> DomainEventSenderService:
-    return DomainEventSenderService(_kinesis_client(settings))
+def get_domain_events() -> DomainEventsService:
+    """Domain event generation (energy, mobility...): no AWS needed."""
+    return DomainEventsService()
 
 
 def _databricks_client(settings: Settings) -> DatabricksClient:
@@ -51,17 +52,21 @@ def _databricks_client(settings: Settings) -> DatabricksClient:
     )
 
 
-def get_databricks_runner(settings: SettingsDep) -> DatabricksRunnerService:
-    return DatabricksRunnerService(_databricks_client(settings))
+def get_lambda_service(settings: SettingsDep) -> LambdaService:
+    return LambdaService(LambdaClient(region=settings.aws_region))
+
+
+def get_databricks_service(settings: SettingsDep) -> DatabricksJobsService:
+    return DatabricksJobsService(_databricks_client(settings))
 
 
 @lru_cache
-def _registry(path: str) -> PipelineRegistry:
-    return PipelineRegistry.from_yaml(path)
+def _registry(folder: str) -> PipelineRegistry:
+    return PipelineRegistry.from_directory(folder)
 
 
 def get_pipeline_registry(settings: SettingsDep) -> PipelineRegistry:
-    return _registry(settings.pipelines_config_path)
+    return _registry(settings.pipelines_dir)
 
 
 @lru_cache
@@ -77,6 +82,7 @@ def get_tracking_repository(settings: SettingsDep) -> TrackingRepository:
 
 def get_orchestrator(settings: SettingsDep) -> PipelineOrchestrator:
     executors: dict[str, TaskExecutor] = {
+        "events": EventsExecutor(get_domain_events(), get_event_publisher(settings)),
         "lambda": LambdaExecutor(LambdaClient(region=settings.aws_region)),
     }
     if settings.databricks_configured:
@@ -90,8 +96,9 @@ def get_orchestrator(settings: SettingsDep) -> PipelineOrchestrator:
     )
 
 
-EventSenderDep = Annotated[EventSenderService, Depends(get_event_sender)]
-DomainEventSenderDep = Annotated[DomainEventSenderService, Depends(get_domain_event_sender)]
-DatabricksRunnerDep = Annotated[DatabricksRunnerService, Depends(get_databricks_runner)]
+EventPublisherDep = Annotated[EventPublisher, Depends(get_event_publisher)]
+DomainEventsDep = Annotated[DomainEventsService, Depends(get_domain_events)]
+DatabricksDep = Annotated[DatabricksJobsService, Depends(get_databricks_service)]
+LambdaDep = Annotated[LambdaService, Depends(get_lambda_service)]
 PipelineRegistryDep = Annotated[PipelineRegistry, Depends(get_pipeline_registry)]
 OrchestratorDep = Annotated[PipelineOrchestrator, Depends(get_orchestrator)]

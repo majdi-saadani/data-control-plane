@@ -30,9 +30,11 @@ Trust policy vs permissions policy vs PassRole. Deployer scoped to
 
 ## 7. Event envelope with call_id
 Every record published to Kinesis is `{call_id, type, emitted_at, data}`. `call_id` is the
-`X-Request-ID` of the API call (or the Lambda `aws_request_id`, or the pipeline's call_id when the
-generator is invoked by the orchestrator), so a stored measurement can be traced back to the call
-that produced it. The consumer unwraps `data` and keeps `call_id`/`emitted_at` on the item; it
+`X-Request-ID` of the API call (for an `events` pipeline task: the call_id of the request that
+started the run), so a stored measurement can be traced back to the call that produced it.
+Events are generated in the API process by one service (`services/events/`), used by the
+`/events/<domain>` endpoints, the CLI and the `events` pipeline task: there is no generator Lambda,
+so the generation logic exists only once. The consumer unwraps `data` and keeps `call_id`/`emitted_at` on the item; it
 still accepts legacy top-level records so publisher and consumer deploy independently.
 
 ## 8. Orchestration in the API process, not a workflow engine

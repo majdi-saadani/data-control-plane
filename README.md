@@ -24,9 +24,7 @@ flowchart LR
         SM[Secrets Manager<br/>energy/dev/databricks-token] -.-> API
 
         API -->|PutItem / UpdateItem / Query| TRACK[(DynamoDB<br/>energy-pipeline-runs-dev<br/>run_id + sk)]
-        API -->|lambda:Invoke| GEN[Lambda<br/>energy-event-generator-dev]
-        API -->|put_records| K
-        GEN -->|put_records<br/>envelope call_id| K[Kinesis<br/>energy-sensor-events-dev<br/>1 shard]
+        API -->|put_records<br/>envelope call_id| K[Kinesis<br/>energy-sensor-events-dev<br/>1 shard]
         K -->|batch 100| CONS[Lambda consumer<br/>energy-events-consumer-dev<br/>unwrap + dedup + filter]
         CONS -->|batch_writer| MEAS[(DynamoDB<br/>energy-measurements-dev<br/>sensor_id + event_timestamp)]
     end
@@ -42,7 +40,7 @@ sequenceDiagram
     participant C as Client
     participant API as FastAPI
     participant T as DynamoDB tracking
-    participant L as Lambda generator
+    participant K as Kinesis
     participant DBX as Databricks
 
     C->>API: POST /pipelines/energy-medallion/run (X-Request-ID = call_id)
@@ -50,9 +48,8 @@ sequenceDiagram
     API-->>C: 202 {run_id}
     Note over API: background thread
     API->>T: step generate -> RUNNING
-    API->>L: invoke {count, run_id, call_id}
-    L-->>API: {generated, sent}
-    API->>T: task SUCCESS
+    API->>K: events task: generate 200 measurements, put_records (call_id of the run)
+    API->>T: task SUCCESS {generated, sent}
     API->>DBX: bronze: jobs/list(name) -> run-now (tasks in parallel)
     loop every POLL_INTERVAL_S
         API->>DBX: runs/get
@@ -66,7 +63,7 @@ sequenceDiagram
 
 ## What this demonstrates
 
-- **Orchestration**: pipelines declared in YAML (`config/pipelines.yaml`), steps in order,
+- **Orchestration**: pipelines declared in YAML (`pipelines/`, one file per pipeline), steps in order,
   tasks in parallel or sequence, one active run per pipeline, every state change persisted
 - **Traceability**: every published record carries the `call_id` of the API request or
   Lambda invocation that produced it (envelope `{call_id, type, emitted_at, data}`)
@@ -82,30 +79,37 @@ sequenceDiagram
 
 ```
 src/
-  app/                        # FastAPI control plane (Docker image)
-    main.py                   # create_app(): middleware, error handlers, routers
-    cli.py                    # publish events from the command line
-    api/
-      router.py               # registers all routers
-      dependencies.py         # wiring: Settings -> clients -> repositories -> services
-      endpoints/              # health, events, databricks, pipelines (+ runs)
-      middleware/             # request id (= call_id) + access log
-    schemas/                  # Pydantic request/response models
-    services/
-      pipeline_registry.py    # loads config/pipelines.yaml
-      pipeline_orchestrator.py# runs steps/tasks, updates the tracking table
-      task_executors.py       # DatabricksJobExecutor (run-now + poll), LambdaExecutor (invoke)
-      event_sender.py, databricks_runner.py
-    repositories/
-      tracking_repository.py  # DynamoDB (+ in-memory) persistence of runs and tasks
-    clients/                  # Kinesis, Lambda (boto3), Databricks Jobs API (httpx)
-    domain/                   # Pipeline/Step/Task models, EnergyEvent, envelope, generator
-      events/                 # domain event generators: energy/ and mobility/ (models, reference data, generator)
-    core/                     # config (env / .env), logging, exceptions
-  lambda_consumer/handler.py          # Kinesis -> DynamoDB (packaged alone by Terraform)
-  lambda_event_generator/handler.py   # generates events -> Kinesis (packaged alone by Terraform)
-config/pipelines.yaml         # pipeline definitions (copied into the image)
-tests/                        # api/, services/, lambda_consumer/, lambda_event_generator/
+  app/                          # FastAPI control plane (Docker image)
+    main.py                     # create_app(): middleware, error handlers, routers
+    cli.py                      # publish events from the command line
+    api/                        # what the application exposes
+      endpoints/                # health, events, databricks, pipelines (+ runs)
+      middleware/               # request id (= call_id) + access log
+      models/                   # request/response bodies (Swagger contract)
+      router.py                 # registers all routers
+      dependencies.py           # wiring: Settings -> gateways -> services
+    services/                   # one feature = one folder
+      orchestration/            # run the pipelines
+        models.py               #   Pipeline / Step / Task, RunStatus
+        registry.py             #   loads pipelines/*.yaml
+        orchestrator.py         #   runs steps/tasks, updates the tracking table
+        executors.py            #   Databricks job (run-now + poll), events (generate + publish), Lambda (invoke)
+        tracking.py             #   where runs are recorded: protocol + in-memory version
+      events/                   # generate and publish events
+        service.py, publisher.py, envelope.py, base.py
+        energy/  mobility/      #   one folder per domain (models, reference data, generator)
+      databricks/               # direct actions on jobs: run by id / name, status, cancel, rerun
+      lambdas/                  # invoke a Lambda by name (sync or async)
+    framework/                  # technical building blocks, no business logic
+      config.py, logging.py, exceptions.py
+      gateways/                 # implementation of every external component, by provider
+        aws/                    #   Kinesis, Lambda (boto3), DynamoDB tracking repository
+        databricks/             #   Jobs API 2.1 (httpx)
+  lambdas/                      # run in AWS Lambda, each handler zipped alone by Terraform
+    consumer/handler.py         # Kinesis -> DynamoDB
+config/dev.env                  # settings of the dev environment (no secrets), picked by APP_ENV
+pipelines/                      # one YAML file = one pipeline (see pipelines/README.md)
+tests/                          # mirrors src/: api/, services/orchestration/, services/events/, lambdas/
 deployment/terraform/
   envs/dev/                   # main.tf (wiring), iam.tf (policies), variables, outputs
   modules/                    # kinesis, dynamodb, lambda, network, ecr, ecs_service, github_oidc
@@ -126,32 +130,38 @@ poetry run uvicorn app.main:app --app-dir src --reload   # http://localhost:8000
 | Endpoint | Purpose |
 |---|---|
 | `GET /health` | Liveness |
-| `GET /pipelines` · `GET /pipelines/{name}` | Pipelines declared in `config/pipelines.yaml` |
+| `GET /pipelines` · `GET /pipelines/{name}` | Pipelines of the `pipelines/` folder |
 | `POST /pipelines/{name}/run` | Start a run (202, returns `run_id`); 409 if one is already active |
 | `GET /runs/{run_id}` | Run status with every task (external_ref, run_page_url, error) |
 | `GET /pipelines/{name}/runs` | Recent runs of a pipeline, newest first |
-| `POST /events/send` | Generate `count` events (duplicates + negatives injected) and publish them to Kinesis |
-| `POST /events/energy` · `POST /events/mobility` | Generate the linked events of `count` contracts (energy) or trips (mobility), with stable dimension ids, and publish them to Kinesis |
+| `POST /events/<domain>` (`energy`, `mobility`) | One route per registered domain: generate the linked events of `count` contracts and sensor measurements (energy) or trips (mobility), and publish them to Kinesis. `types` filters what is published; `inject_anomalies` adds duplicate / negative sensor measurements |
 | `GET /events/catalog` | Domains, event types, partition keys and the JSON schema of each payload |
-| `POST /databricks/jobs/{job_id}/run` · `GET /databricks/runs/{run_id}` | Trigger / inspect a single Databricks job |
+| `POST /databricks/jobs/{job_id}/run` · `POST /databricks/jobs/by-name/{job_name}/run` | Trigger a Databricks job by id or by name (202, returns `run_id`) |
+| `GET /databricks/runs/{run_id}` | State of a Databricks run (life cycle, result, link to the run page) |
+| `POST /databricks/runs/{run_id}/cancel` | Stop an active run (409 if already finished) |
+| `POST /databricks/runs/{run_id}/rerun` | Re-run the failed tasks of a finished run, same `run_id` (409 if running or succeeded) |
+| `POST /lambdas/{function_name}/invoke` | Invoke a Lambda by name: `{payload, wait}`; 200 with its result, 202 if `wait=false`. Only functions in Terraform's `invokable_lambda_names` |
 
 ### Declaring a pipeline
 
+One file per pipeline, named after it: `pipelines/energy-medallion.yaml` (format in
+[pipelines/README.md](pipelines/README.md)).
+
 ```yaml
-pipelines:
-  energy-medallion:
-    steps:
-      - name: generate
-        tasks:
-          - {name: generate-events, type: lambda, function_name: energy-event-generator-dev, payload: {count: 200}}
-      - name: bronze
-        mode: parallel                # tasks of this step run at the same time
-        tasks:
-          - {name: ingest, type: databricks_job, job_name: energy_bronze_ingestion, timeout_minutes: 30}
-      - name: gold
-        mode: sequential              # default
-        tasks:
-          - {name: kpis, type: databricks_job, job_id: 123}
+description: "Generate events, then bronze -> gold"
+schedule: "cron(0 6 * * ? *)"     # optional, informational until a scheduler is deployed
+steps:
+  - name: generate
+    tasks:
+      - {name: generate-events, type: events, domain: energy, count: 200, types: [energy.measurement], inject_anomalies: true}
+  - name: bronze
+    mode: parallel                # tasks of this step run at the same time
+    tasks:
+      - {name: ingest, type: databricks_job, job_name: energy_bronze_ingestion, timeout_minutes: 30}
+  - name: gold
+    mode: sequential              # default
+    tasks:
+      - {name: kpis, type: databricks_job, job_id: 123}
 ```
 
 ## Deploy (dev)
@@ -160,7 +170,7 @@ Step-by-step guide (French), from an empty account to a test from the browser an
 [docs/deployment.md](docs/deployment.md).
 
 ```bash
-# 1. Infrastructure (Kinesis, Lambdas, DynamoDB x2, VPC, ECR, ECS, deploy role)
+# 1. Infrastructure (Kinesis, consumer Lambda, DynamoDB x2, VPC, ECR, ECS, deploy role)
 cd deployment/terraform/envs/dev
 cp terraform.tfvars.example terraform.tfvars      # allowed_cidrs = your IP, databricks_host
 export TF_VAR_databricks_token=dapi...             # stored in Secrets Manager (energy/dev/databricks-token)
@@ -195,7 +205,7 @@ Around 20 € if left running all month; the intent is `terraform destroy` after
 
 ## Roadmap
 - [x] Hot path: Kinesis → Lambda → DynamoDB
-- [x] Control plane: pipelines (Databricks jobs + Lambdas), tracking table, ECS deployment, CI/CD
+- [x] Control plane: pipelines (Databricks jobs, event generation, Lambdas), tracking table, ECS deployment, CI/CD
 - [ ] Endpoint authorization (API key / scopes)
 - [ ] Second environment (prod) and remote Terraform state
 - [ ] Kubernetes deployment variant

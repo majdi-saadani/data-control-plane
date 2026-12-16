@@ -4,6 +4,7 @@
 allowed_cidrs   = ["203.0.113.10/32"] # your public IP (curl ifconfig.me)
 databricks_host = "https://dbc-xxxxxxxx-xxxx.cloud.databricks.com"
 
+# invokable_lambda_names = ["my-function-dev"]   # Lambdas the API may invoke (POST /lambdas/{name}/invoke)
 # api_desired_count = 0              # pause the API without destroying
 # use_fargate_spot  = true
 # create_github_oidc_provider = false  # if the account already has token.actions.githubusercontent.com

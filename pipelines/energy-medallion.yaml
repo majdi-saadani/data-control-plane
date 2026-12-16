@@ -1,0 +1,43 @@
+# Generate sensor events, then run the bronze -> silver -> gold Databricks jobs.
+# Format: see pipelines/README.md. The pipeline name is the file name (energy-medallion).
+# TODO: replace the job_name placeholders with the real Databricks job names.
+
+description: "Generate sensor events, then run the bronze -> silver -> gold Databricks jobs."
+# schedule: "cron(0 6 * * ? *)"     # every day at 06:00 UTC (not triggered yet: no scheduler deployed)
+
+steps:
+  - name: generate
+    mode: sequential
+    tasks:
+      - name: generate-events
+        type: events                 # generated and published by the API (same service as POST /events/energy)
+        domain: energy
+        count: 200
+        types: [energy.measurement]
+        inject_anomalies: true       # duplicates + negative readings, cleaned by the consumer Lambda
+
+  - name: bronze
+    mode: parallel
+    tasks:
+      - name: ingest-measurements
+        type: databricks_job
+        job_name: energy_bronze_ingestion          # TODO real ingestion job name
+        parameters:
+          source: kinesis
+        timeout_minutes: 30
+
+  - name: silver
+    mode: parallel
+    tasks:
+      - name: business-measurements
+        type: databricks_job
+        job_name: energy_silver_business_layer     # TODO real business-layer job name
+        timeout_minutes: 30
+
+  - name: gold
+    mode: sequential
+    tasks:
+      - name: kpi-aggregation
+        type: databricks_job
+        job_name: energy_gold_kpis                 # TODO real gold job name
+        timeout_minutes: 30

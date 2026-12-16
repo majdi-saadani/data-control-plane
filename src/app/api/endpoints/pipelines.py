@@ -3,20 +3,20 @@
 from fastapi import APIRouter, BackgroundTasks, Query, Request, status
 
 from app.api.dependencies import OrchestratorDep, PipelineRegistryDep
-from app.schemas.pipelines import PipelineDefinition, PipelineRunResponse, PipelineRunSummary, StartRunResponse
+from app.api.models.pipelines import PipelineDefinition, PipelineRunResponse, PipelineRunSummary, StartRunResponse
 
 router = APIRouter(tags=["pipelines"])
 
 
 @router.get("/pipelines", response_model=list[PipelineDefinition])
 def list_pipelines(registry: PipelineRegistryDep) -> list[PipelineDefinition]:
-    """Pipelines declared in config/pipelines.yaml."""
-    return [PipelineDefinition.from_domain(pipeline) for pipeline in registry.list()]
+    """Pipelines declared in the pipelines/ folder (one YAML file per pipeline)."""
+    return [PipelineDefinition.from_pipeline(pipeline) for pipeline in registry.list()]
 
 
 @router.get("/pipelines/{name}", response_model=PipelineDefinition)
 def get_pipeline(name: str, registry: PipelineRegistryDep) -> PipelineDefinition:
-    return PipelineDefinition.from_domain(registry.get(name))
+    return PipelineDefinition.from_pipeline(registry.get(name))
 
 
 @router.post("/pipelines/{name}/run", response_model=StartRunResponse, status_code=status.HTTP_202_ACCEPTED)

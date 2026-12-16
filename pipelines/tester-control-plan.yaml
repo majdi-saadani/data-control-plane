@@ -1,0 +1,11 @@
+# Smoke test of the control plane -> Databricks link.
+
+description: "Smoke test of the control plane -> Databricks link: runs the single job 'tester-control-plan'."
+
+steps:
+  - name: test
+    tasks:
+      - name: tester-control-plan
+        type: databricks_job
+        job_name: tester-control-plan               # must exist in the Databricks workspace with this exact name
+        timeout_minutes: 15

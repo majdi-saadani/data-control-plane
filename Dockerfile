@@ -21,14 +21,17 @@ FROM python:3.12-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PATH="/app/.venv/bin:$PATH" \
-    PYTHONPATH=/app/src
+    PYTHONPATH=/app/src \
+    APP_ENV=dev
 
 RUN useradd --create-home --uid 1000 appuser
 WORKDIR /app
 
 COPY --from=builder /app/.venv ./.venv
 COPY src/app ./src/app
+# Per-environment settings (config/<APP_ENV>.env) and pipeline definitions (one YAML per pipeline)
 COPY config ./config
+COPY pipelines ./pipelines
 
 USER appuser
 EXPOSE 8000

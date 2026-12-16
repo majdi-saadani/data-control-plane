@@ -1,5 +1,5 @@
-# dev environment: hot path (Kinesis -> Lambda -> DynamoDB) + control plane (ECS API, tracking table,
-# event generator Lambda) + CI/CD role. Every resource name carries the `-${var.env}` suffix.
+# dev environment: hot path (Kinesis -> Lambda -> DynamoDB) + control plane (ECS API, tracking table)
+# + CI/CD role. The API itself generates and publishes events (no generator Lambda). Every resource name carries the `-${var.env}` suffix.
 
 locals {
   src_dir = "${path.root}/../../../../src"
@@ -34,7 +34,7 @@ module "energy_consumer" {
   source = "../../modules/lambda"
 
   function_name            = "energy-events-consumer-${var.env}"
-  source_file              = "${local.src_dir}/lambda_consumer/handler.py"
+  source_file              = "${local.src_dir}/lambdas/consumer/handler.py"
   kinesis_trigger_enabled  = true
   kinesis_event_source_arn = module.energy_stream.stream_arn
   batch_size               = 100
@@ -46,19 +46,6 @@ module "energy_consumer" {
 }
 
 # ---------------------------------------------------------------- control plane
-
-module "event_generator" {
-  source = "../../modules/lambda"
-
-  function_name = "energy-event-generator-${var.env}"
-  source_file   = "${local.src_dir}/lambda_event_generator/handler.py"
-  timeout       = 60
-  policy_json   = data.aws_iam_policy_document.event_generator.json
-
-  environment = {
-    STREAM_NAME = module.energy_stream.stream_name
-  }
-}
 
 module "pipeline_runs_table" {
   source = "../../modules/dynamodb"
@@ -126,13 +113,13 @@ module "api" {
   task_policy_json = data.aws_iam_policy_document.api_task.json
 
   environment = {
-    LOG_LEVEL             = "INFO"
-    AWS_REGION            = var.aws_region
-    KINESIS_STREAM_NAME   = module.energy_stream.stream_name
-    TRACKING_BACKEND      = "dynamodb"
-    TRACKING_TABLE_NAME   = module.pipeline_runs_table.table_name
-    PIPELINES_CONFIG_PATH = "config/pipelines.yaml"
-    DATABRICKS_HOST       = var.databricks_host
+    # Override config/<APP_ENV>.env with the names of the resources created here
+    APP_ENV             = var.env
+    AWS_REGION          = var.aws_region
+    KINESIS_STREAM_NAME = module.energy_stream.stream_name
+    TRACKING_BACKEND    = "dynamodb"
+    TRACKING_TABLE_NAME = module.pipeline_runs_table.table_name
+    DATABRICKS_HOST     = var.databricks_host
   }
 
   # Referencing the version (its `arn` is the secret's ARN) makes ECS wait until the value exists

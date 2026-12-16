@@ -1,0 +1,13 @@
+# Smoke test of the hot path: publish sensor measurements, then check energy-measurements-dev.
+
+description: "Only publish sensor measurements to Kinesis (smoke test of the hot path)."
+
+steps:
+  - name: generate
+    tasks:
+      - name: generate-events
+        type: events
+        domain: energy
+        count: 50
+        types: [energy.measurement]
+        inject_anomalies: true

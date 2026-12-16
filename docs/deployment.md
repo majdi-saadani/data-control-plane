@@ -78,7 +78,7 @@ Ce qui est créé (38 ressources, toutes avec le suffixe `-dev`) :
 | Réseau | VPC `energy-vpc-dev`, 2 sous-réseaux publics, internet gateway, table de routage. **Pas de NAT gateway** (~32 $/mois), **pas de load balancer** (~18 $/mois) : le conteneur reçoit une IP publique. Le VPC, les sous-réseaux et l'IGW sont gratuits. |
 | API | ECR `energy-control-plane-dev`, cluster et service ECS Fargate **Spot** 0,25 vCPU / 512 Mo, security group (port 8000, votre IP seulement), rôles IAM |
 | Secret | Secrets Manager `energy/dev/databricks-token` (supprimé immédiatement au destroy) |
-| Ingestion | Kinesis `energy-sensor-events-dev` (1 shard), Lambdas `energy-event-generator-dev` et `energy-events-consumer-dev`, DynamoDB `energy-measurements-dev` |
+| Ingestion | Kinesis `energy-sensor-events-dev` (1 shard), Lambda `energy-events-consumer-dev` (les événements sont générés par l'API elle-même), DynamoDB `energy-measurements-dev` |
 | Suivi | DynamoDB `energy-pipeline-runs-dev` |
 | CI/CD | Fournisseur OIDC GitHub + rôle `energy-github-deploy-dev` |
 
@@ -206,9 +206,9 @@ GitHub → *Settings → Secrets and variables → Actions → Variables* → aj
 
 | Je modifie… | Ce qu'il faut faire |
 |---|---|
-| Code Python (`src/app/`) ou `config/pipelines.yaml` | `poetry run pytest -q`, puis soit `./scripts/deploy_image.sh`, soit commit + `git push origin develop` (la CI teste, construit, pousse et redéploie) |
+| Code Python (`src/app/`), un pipeline (`pipelines/*.yaml`) ou la config (`config/dev.env`) | `poetry run pytest -q`, puis soit `./scripts/deploy_image.sh`, soit commit + `git push origin develop` (la CI teste, construit, pousse et redéploie) |
 | Terraform (`deployment/terraform/`) | `terraform fmt -recursive ../..`, `terraform plan` (relire les lignes destroy/replace), `terraform apply`. La CI ne fait jamais d'`apply`. |
-| Une Lambda (`src/lambda_*/handler.py`) | `terraform apply` suffit (Terraform re-zippe le fichier) |
+| Une Lambda (`src/lambdas/*/handler.py`) | `terraform apply` suffit (Terraform re-zippe le fichier) |
 | Le token Databricks | `export TF_VAR_databricks_token=...`, `terraform apply`, puis `./scripts/deploy_image.sh` (ECS ne lit le secret qu'au démarrage d'une tâche) |
 
 > ⚠️ Sans `export TF_VAR_databricks_token=...` dans le terminal, un `terraform apply` considère

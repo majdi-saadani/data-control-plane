@@ -28,6 +28,12 @@ variable "databricks_token" {
   sensitive   = true
 }
 
+variable "invokable_lambda_names" {
+  description = "Lambda function names the API may invoke (POST /lambdas/{name}/invoke and `lambda` pipeline tasks). Empty = none."
+  type        = list(string)
+  default     = []
+}
+
 variable "api_image_tag" {
   description = "Image tag deployed by the ECS task definition (the CI re-points `latest`)"
   type        = string
